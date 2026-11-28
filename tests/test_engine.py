@@ -286,12 +286,12 @@ class TestBugfixes:
             engine.deal_round()
 
     def test_hole_card_not_counted_until_revealed(self):
-        # Player K,7 (-1, 0), dealer upcard 8 (0), hole card 5 (+1)
-        engine = _engine([c("K"), c("8"), c("7"), c("5")])
+        # Player K,7 (-1, 0), dealer upcard 8 (0), hole card 5 (+1), dealer draws 7 (0)
+        engine = _engine([c("K"), c("8"), c("7"), c("5"), c("7")])
         assert engine.running_count == -1
         engine.player_action(Action.STAND)
         engine.dealer_play()
-        assert engine.running_count >= 0
+        assert engine.running_count == 0
 
     def test_dealer_does_not_draw_when_all_bust(self):
         engine = _engine([c("K"), c("6"), c("6"), c("5"), c("K"), c("K")])

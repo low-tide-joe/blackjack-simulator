@@ -3,125 +3,108 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Blackjack Simulator</title>
+  <title>Blackjack Trainer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%2312385A%22/%3E%3Ctext x=%2216%22 y=%2224%22 font-size=%2222%22 text-anchor=%22middle%22 fill=%22%23C9A45C%22%3E%E2%99%A0%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/style.css">
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+  </script>
 </head>
-<body>
+<body data-screen="loading">
 
-<!-- ═══════════════════════════════════════════════════ SETUP SCREEN -->
-<div id="screen-setup" class="screen active">
-  <div class="setup-card">
-    <h1 class="logo">♠ Blackjack ♥</h1>
-    <p class="subtitle">6-Deck · S17 · DAS · 3:2</p>
+<canvas id="scene" aria-hidden="true"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="veil" class="veil"><span>Setting the table</span></div>
 
-    <div class="setup-section">
-      <label class="setup-label">Mode</label>
-      <div class="toggle-group" id="mode-toggle">
-        <button class="toggle-btn active" data-value="practice">Practice</button>
-        <button class="toggle-btn" data-value="bankroll">Bankroll</button>
-      </div>
+<!-- Setup -->
+<section id="setup" class="panel setup" aria-labelledby="setup-title">
+  <h1 id="setup-title">Blackjack trainer</h1>
+  <p class="lede">Play real hands and see whether each decision matches basic strategy. Keep a Hi-Lo count in your head and check it whenever you like.</p>
+
+  <fieldset class="choice">
+    <legend>How do you want to play?</legend>
+    <div class="segmented" id="mode-toggle" role="radiogroup">
+      <button type="button" role="radio" aria-checked="true" class="seg active" data-value="practice">
+        <strong>Practice</strong><span>No money, just decisions</span>
+      </button>
+      <button type="button" role="radio" aria-checked="false" class="seg" data-value="bankroll">
+        <strong>Bankroll</strong><span>Start with $1,000 in chips</span>
+      </button>
     </div>
+  </fieldset>
 
-    <div class="setup-section">
-      <label class="setup-label">Hands</label>
-      <div class="toggle-group" id="seats-toggle">
-        <button class="toggle-btn active" data-value="1">1</button>
-        <button class="toggle-btn" data-value="2">2</button>
-        <button class="toggle-btn" data-value="3">3</button>
-      </div>
+  <fieldset class="choice">
+    <legend>Hands at once</legend>
+    <div class="segmented compact" id="seats-toggle" role="radiogroup">
+      <button type="button" role="radio" aria-checked="true" class="seg active" data-value="1">1</button>
+      <button type="button" role="radio" aria-checked="false" class="seg" data-value="2">2</button>
+      <button type="button" role="radio" aria-checked="false" class="seg" data-value="3">3</button>
     </div>
+  </fieldset>
 
-    <button id="btn-start" class="btn-primary">Deal Me In</button>
+  <button id="btn-start" class="btn-brass" type="button">Deal me in</button>
+  <p class="rules">Six decks. Dealer stands on all 17s and checks for blackjack. Double on any two cards, including after a split. Blackjack pays 3 to 2.</p>
+</section>
+
+<!-- Table HUD -->
+<header id="hud" class="hud">
+  <div class="hud-stats">
+    <div class="stat" id="stat-bankroll" hidden><span class="stat-value" id="bankroll-value">$1,000</span><span class="stat-label">Bankroll</span></div>
+    <div class="stat"><span class="stat-value empty" id="accuracy-value">—</span><span class="stat-label" id="accuracy-label">Strategy accuracy</span></div>
   </div>
-</div>
-
-<!-- ═══════════════════════════════════════════════════ BETTING SCREEN -->
-<div id="screen-betting" class="screen">
-  <div class="betting-card">
-    <h2>Place Your Bets</h2>
-    <div id="bankroll-display" class="bankroll-line"></div>
-    <div id="bet-inputs" class="bet-inputs-grid"></div>
-    <button id="btn-deal" class="btn-primary">Deal</button>
+  <div class="hud-actions">
+    <button id="btn-count" class="btn-ghost" type="button" aria-expanded="false" aria-controls="count-popover">Check count <kbd>C</kbd></button>
+    <button id="btn-leave" class="btn-ghost" type="button">Leave table</button>
   </div>
-</div>
+</header>
 
-<!-- ═══════════════════════════════════════════════════ TABLE SCREEN -->
-<div id="screen-table" class="screen">
+<aside id="count-popover" class="count-popover" hidden aria-label="Hi-Lo count">
+  <div class="count-row"><span>Running count</span><strong id="count-running">0</strong></div>
+  <div class="count-row"><span>True count</span><strong id="count-true">0</strong></div>
+  <div class="count-row"><span>Decks left</span><strong id="count-decks">6</strong></div>
+  <p class="count-note">True count is running count divided by decks left.</p>
+</aside>
 
-  <!-- Top bar -->
-  <div class="top-bar">
-    <div class="stat-chip" id="stat-bankroll" style="display:none"></div>
-    <div class="stat-chip" id="stat-accuracy"></div>
-    <div class="stat-chip mode-chip" id="stat-mode"></div>
+<div id="notice" class="notice" role="status" hidden></div>
+
+<!-- Betting -->
+<section id="betting" class="dock betting" aria-label="Place your bets">
+  <div id="bet-seats" class="bet-seats"></div>
+  <div class="bet-footer">
+    <span id="bet-total" class="bet-total"></span>
+    <button id="btn-deal" class="btn-brass" type="button">Deal <kbd>↵</kbd></button>
   </div>
+</section>
 
-  <!-- Dealer area -->
-  <div class="dealer-area">
-    <div class="area-label">Dealer</div>
-    <div class="cards-row" id="dealer-cards"></div>
-    <div class="hand-total" id="dealer-total"></div>
-  </div>
+<!-- Strategy feedback -->
+<div id="feedback" class="feedback" role="status" aria-live="polite"></div>
 
-  <!-- Felt divider -->
-  <div class="felt-divider">
-    <div class="shoe-indicator">
-      <span class="shoe-icon">🃏</span>
-      <span id="shoe-label">6 decks</span>
-    </div>
-  </div>
+<!-- Actions -->
+<nav id="actions" class="dock actions" aria-label="Your move">
+  <button class="act" id="btn-hit" data-action="h" type="button">Hit<kbd>H</kbd></button>
+  <button class="act" id="btn-stand" data-action="s" type="button">Stand<kbd>S</kbd></button>
+  <button class="act" id="btn-double" data-action="d" type="button">Double<kbd>D</kbd></button>
+  <button class="act" id="btn-split" data-action="p" type="button">Split<kbd>P</kbd></button>
+</nav>
 
-  <!-- Player seats -->
-  <div class="seats-area" id="seats-area"></div>
+<!-- Round over -->
+<section id="roundover" class="dock roundover" aria-label="Round over">
+  <p id="round-summary" class="round-summary"></p>
+  <button id="btn-next" class="btn-brass" type="button">Next hand <kbd>↵</kbd></button>
+</section>
 
-  <!-- Action bar -->
-  <div class="action-bar" id="action-bar">
-    <div class="action-buttons" id="action-buttons">
-      <button class="action-btn" id="btn-hit" data-action="h">Hit</button>
-      <button class="action-btn" id="btn-stand" data-action="s">Stand</button>
-      <button class="action-btn" id="btn-double" data-action="d">Double</button>
-      <button class="action-btn" id="btn-split" data-action="p">Split</button>
-    </div>
-    <div class="round-over-buttons" id="round-over-buttons" style="display:none">
-      <button class="round-btn-next" id="btn-next-hand">Next Hand ▶</button>
-      <button class="round-btn-new" id="btn-new-game">New Game</button>
-    </div>
-    <div class="round-summary" id="round-summary" style="display:none"></div>
-    <button class="btn-count" id="btn-count">Show Count</button>
-  </div>
+<!-- Out of chips -->
+<section id="broke" class="panel broke" aria-labelledby="broke-title">
+  <h2 id="broke-title">You're out of chips</h2>
+  <p id="broke-detail"></p>
+  <button id="btn-restart" class="btn-brass" type="button">Start over with $1,000</button>
+</section>
 
-  <!-- Reshuffle banner -->
-  <div class="banner" id="banner-reshuffle" style="display:none">
-    🔀 Shoe reshuffled — count reset
-  </div>
+<div id="sr-status" class="sr-only" aria-live="polite"></div>
 
-  <!-- Strategy toast -->
-  <div class="strategy-toast" id="strategy-toast"></div>
-
-  <!-- Count popover -->
-  <div class="count-popover" id="count-popover" style="display:none">
-    <div class="count-popover-inner">
-      <button class="count-close" id="count-close">✕</button>
-      <div class="count-title">Hi-Lo Count</div>
-      <div class="count-grid">
-        <div class="count-item">
-          <span class="count-label">Running</span>
-          <span class="count-value" id="count-running">—</span>
-        </div>
-        <div class="count-item">
-          <span class="count-label">True</span>
-          <span class="count-value" id="count-true">—</span>
-        </div>
-        <div class="count-item">
-          <span class="count-label">Decks left</span>
-          <span class="count-value" id="count-decks">—</span>
-        </div>
-      </div>
-    </div>
-  </div>
-
-</div>
-
-
-<script src="/static/app.js"></script>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

@@ -1,595 +1,469 @@
-'use strict';
+import { Table3D } from './table3d.js';
 
-// ═══════════════════════════════════════════════════════════
-// Game state
-// ═══════════════════════════════════════════════════════════
+const $ = id => document.getElementById(id);
+
 const Game = {
-  id: null,       // UUID, generated per page load
+  id: null,
   mode: 'practice',
   numSeats: 1,
-  state: null,    // last serialized game state from server
-  lastResult: null,
+  state: null,
+  busy: false,
+  bets: [],
+  lastBets: [],
 };
 
-// ═══════════════════════════════════════════════════════════
-// API wrapper
-// ═══════════════════════════════════════════════════════════
+const table = new Table3D($('scene'), $('labels'));
+
+// ─── API ──────────────────────────────────────────────────────────────────
 async function api(endpoint, body = null) {
-  const opts = {
-    method: body !== null ? 'POST' : 'GET',
-    headers: { 'Content-Type': 'application/json' },
-  };
+  const opts = { method: body !== null ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' } };
   if (body !== null) opts.body = JSON.stringify(body);
-
-  const res = await fetch(endpoint, opts);
-  const data = await res.json();
-
+  let res, data;
+  try {
+    res = await fetch(endpoint, opts);
+    data = await res.json();
+  } catch {
+    showError("Can't reach the game server. Check that it's running, then try again.");
+    throw new Error('network');
+  }
   if (!res.ok) {
-    showError(data.error || 'Server error');
-    throw new Error(data.error || 'Server error');
+    showError(data.error || 'The server rejected that request.');
+    throw new Error(data.error);
   }
   return data;
 }
 
-function showError(msg) {
-  // Simple inline error — could be expanded
-  console.error('[API error]', msg);
-  showToast(`⚠ ${msg}`, false, false);
-}
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+const money = n => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US')}`;
+const setScreen = name => { document.body.dataset.screen = name; };
 
-// ═══════════════════════════════════════════════════════════
-// Screen management
-// ═══════════════════════════════════════════════════════════
-function showScreen(name) {
-  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-  document.getElementById(`screen-${name}`).classList.add('active');
+// ─── Feedback, notices, announcements ─────────────────────────────────────
+let fbTimer = null;
+function showFeedbackHTML(html, cls, ms) {
+  const el = $('feedback');
+  el.className = `feedback ${cls}`;
+  el.innerHTML = html;
+  requestAnimationFrame(() => el.classList.add('shown'));
+  clearTimeout(fbTimer);
+  fbTimer = setTimeout(() => el.classList.remove('shown'), ms);
 }
+function hideFeedback() { $('feedback').classList.remove('shown'); }
+function showError(msg) { showFeedbackHTML(`<div class="fb-title">${msg}</div>`, 'error', 5000); }
 
-// ═══════════════════════════════════════════════════════════
-// Card rendering
-// ═══════════════════════════════════════════════════════════
-function makeCard(cardData, animate = true) {
-  if (cardData.hidden) {
-    const back = document.createElement('div');
-    back.className = 'card-back' + (animate ? ' card-deal' : '');
-    back.innerHTML = '<div class="card-back-icon">🂠</div>';
-    return back;
+function showStrategy(fb) {
+  const chose = fb.player_action_name.toLowerCase();
+  const right = fb.correct_action_name.toLowerCase();
+  if (fb.was_correct) {
+    showFeedbackHTML(
+      `<div class="fb-title">${capitalize(chose)} was the right play</div><div class="fb-reason">${fb.reason}</div>`,
+      'good', 3200);
+  } else {
+    showFeedbackHTML(
+      `<div class="fb-title">Basic strategy says ${right}. You chose ${chose}.</div><div class="fb-reason">${fb.reason}</div>`,
+      'bad', 6000);
   }
+}
+const capitalize = s => s.charAt(0).toUpperCase() + s.slice(1);
 
-  const card = document.createElement('div');
-  card.className = `card ${cardData.is_red ? 'red' : 'black'}${animate ? ' card-deal' : ''}`;
-  card.innerHTML = `
-    <span class="card-rank">${cardData.rank}</span>
-    <span class="card-suit">${cardData.symbol}</span>
-  `;
-  return card;
+let noticeTimer = null;
+function notice(text) {
+  const el = $('notice');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { el.hidden = true; }, 3800);
 }
 
-function makeCardFlipContainer(backEl) {
-  const container = document.createElement('div');
-  container.className = 'card-flip-container';
-  const inner = document.createElement('div');
-  inner.className = 'card-flip-inner';
-  const backFace = document.createElement('div');
-  backFace.className = 'card-face';
-  backFace.appendChild(backEl);
-  const frontFace = document.createElement('div');
-  frontFace.className = 'card-back-face';
-  // content filled in by flipHoleCard when revealed
-  inner.appendChild(backFace);
-  inner.appendChild(frontFace);
-  container.appendChild(inner);
-  return container;
-}
+function announce(text) { $('sr-status').textContent = text; }
 
-function flipHoleCard(container, cardData) {
-  // Replace back face content with the real card, then flip
-  const frontFace = container.querySelector('.card-back-face');
-  frontFace.innerHTML = '';
-  frontFace.appendChild(makeCard(cardData, false));
-  container.classList.add('flipped');
-}
-
-// ═══════════════════════════════════════════════════════════
-// Table rendering
-// ═══════════════════════════════════════════════════════════
-function renderDealer(state, animate = true) {
-  const row = document.getElementById('dealer-cards');
-  row.innerHTML = '';
-
-  if (!state.dealer) return;
-
-  const dealer = state.dealer;
-  dealer.cards.forEach((cardData, i) => {
-    if (cardData.hidden) {
-      // Create flip container so we can flip it later
-      const backEl = document.createElement('div');
-      backEl.className = 'card-back';
-      backEl.innerHTML = '<div class="card-back-icon">🂠</div>';
-      const flipContainer = makeCardFlipContainer(backEl);
-      flipContainer.id = 'hole-card-flip';
-      row.appendChild(flipContainer);
-    } else {
-      const el = makeCard(cardData, animate);
-      if (animate) el.style.animationDelay = `${i * 80}ms`;
-      row.appendChild(el);
+// ─── HUD ──────────────────────────────────────────────────────────────────
+let lastBankroll = null;
+function updateHud(state) {
+  const bankrollStat = $('stat-bankroll');
+  bankrollStat.hidden = state.mode !== 'bankroll';
+  if (state.mode === 'bankroll') {
+    const el = $('bankroll-value');
+    el.textContent = money(state.bankroll);
+    if (lastBankroll !== null && lastBankroll !== state.bankroll) {
+      el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
     }
-  });
-
-  const totalEl = document.getElementById('dealer-total');
-  if (state.phase === 'PLAYER_TURN') {
-    const upcard = dealer.cards[0];
-    totalEl.textContent = upcard ? `Showing ${upcard.rank}` : '';
-  } else if (dealer.total !== undefined) {
-    totalEl.textContent = dealer.is_soft ? `${dealer.total} (soft)` : `${dealer.total}`;
+    lastBankroll = state.bankroll;
+  }
+  if (state.total_decisions > 0) {
+    $('accuracy-value').textContent = `${Math.round(state.strategy_accuracy)}%`;
+    $('accuracy-value').classList.remove('empty');
+    $('accuracy-label').textContent = `${state.correct_decisions} of ${state.total_decisions} correct`;
   } else {
-    totalEl.textContent = '';
+    $('accuracy-value').textContent = '—';
+    $('accuracy-value').classList.add('empty');
+    $('accuracy-label').textContent = 'Strategy accuracy';
   }
 }
 
-function renderSeats(state, animate = true) {
-  const area = document.getElementById('seats-area');
-  area.innerHTML = '';
-
-  state.seats.forEach((hands, seatIdx) => {
-    const seat = document.createElement('div');
-    seat.className = 'seat';
-
-    if (state.num_seats > 1) {
-      const label = document.createElement('div');
-      label.className = 'seat-label';
-      label.textContent = `Hand ${seatIdx + 1}`;
-      seat.appendChild(label);
-    }
-
-    const handGroup = document.createElement('div');
-    handGroup.className = 'hand-group';
-
-    hands.forEach((hand, handIdx) => {
-      const handEl = document.createElement('div');
-      handEl.className = 'player-hand';
-
-      const isActive = (
-        state.phase === 'PLAYER_TURN' &&
-        seatIdx === state.active_seat &&
-        handIdx === state.active_hand_idx
-      );
-      if (isActive) handEl.classList.add('active');
-
-      // Cards
-      const cardsRow = document.createElement('div');
-      cardsRow.className = 'cards-row';
-      hand.cards.forEach((cardData, i) => {
-        const el = makeCard(cardData, animate);
-        if (animate) el.style.animationDelay = `${(seatIdx * 2 + handIdx + i) * 70}ms`;
-        cardsRow.appendChild(el);
-      });
-      handEl.appendChild(cardsRow);
-
-      // Total / status
-      const info = document.createElement('div');
-      info.className = 'hand-total';
-      if (hand.is_blackjack) {
-        info.innerHTML = '<span style="color:var(--gold-light);font-weight:700">BLACKJACK</span>';
-      } else if (hand.is_busted) {
-        info.innerHTML = '<span style="color:#ff6b6b;font-weight:700">BUST</span>';
-      } else if (hand.total !== undefined) {
-        info.textContent = hand.is_soft ? `${hand.total} (soft)` : `${hand.total}`;
-      }
-      handEl.appendChild(info);
-
-      // Bet badge (bankroll mode)
-      if (state.mode === 'bankroll' && hand.bet) {
-        const badge = document.createElement('div');
-        badge.className = 'bet-badge';
-        badge.textContent = `$${hand.bet}${hand.doubled ? ' (doubled)' : ''}`;
-        handEl.appendChild(badge);
-      }
-
-      if (hands.length > 1) {
-        const splitLabel = document.createElement('div');
-        splitLabel.className = 'seat-label';
-        splitLabel.textContent = `Split ${handIdx + 1}`;
-        handGroup.appendChild(splitLabel);
-      }
-
-      handGroup.appendChild(handEl);
-    });
-
-    seat.appendChild(handGroup);
-    area.appendChild(seat);
-  });
+// ─── Labels on the felt ───────────────────────────────────────────────────
+function handTotalHTML(hand) {
+  if (hand.is_blackjack) return '<span class="total bj">Blackjack</span>';
+  if (hand.is_busted) return `<span class="total bust">Bust<small>${hand.total}</small></span>`;
+  return `<span class="total">${hand.total}${hand.is_soft ? '<small>soft</small>' : ''}</span>`;
 }
 
-function renderStats(state) {
-  const bankrollEl = document.getElementById('stat-bankroll');
-  if (state.mode === 'bankroll' && state.bankroll !== null) {
-    bankrollEl.style.display = '';
-    bankrollEl.textContent = `Bankroll: $${state.bankroll}`;
-  } else {
-    bankrollEl.style.display = 'none';
-  }
-
-  const acc = state.strategy_accuracy;
-  const accEl = document.getElementById('stat-accuracy');
-  if (acc !== null && state.total_decisions > 0) {
-    accEl.textContent = `Accuracy: ${acc}%`;
-  } else {
-    accEl.textContent = 'Accuracy: —';
-  }
-
-  document.getElementById('stat-mode').textContent =
-    state.mode === 'bankroll' ? '💰 Bankroll' : '🎓 Practice';
-}
-
-function renderActionButtons(state) {
-  const bar = document.getElementById('action-bar');
-  const btns = document.getElementById('action-buttons');
-  const roundOverBtns = document.getElementById('round-over-buttons');
-  const roundSummary = document.getElementById('round-summary');
-
-  if (state.phase === 'DONE') {
-    bar.style.visibility = 'visible';
-    btns.style.display = 'none';
-    roundOverBtns.style.display = '';
-    return;
-  }
-
-  roundOverBtns.style.display = 'none';
-  roundSummary.style.display = 'none';
-  btns.style.display = '';
-
-  const inPlayerTurn = state.phase === 'PLAYER_TURN';
-  bar.style.visibility = inPlayerTurn ? 'visible' : 'hidden';
-
-  if (!inPlayerTurn) return;
-
-  // Find active hand
-  const hand = state.seats?.[state.active_seat]?.[state.active_hand_idx];
-  if (!hand) return;
-
-  document.getElementById('btn-hit').disabled = false;
-  document.getElementById('btn-stand').disabled = false;
-  document.getElementById('btn-double').disabled = !state.active_can_double;
-  document.getElementById('btn-split').disabled = !state.active_can_split;
-}
-
-function renderTable(state, animate = true) {
+function applyState(state, outcomes = null) {
   Game.state = state;
-  renderDealer(state, animate);
-  renderSeats(state, animate);
-  renderStats(state);
-  renderActionButtons(state);
-}
+  updateHud(state);
 
-// ═══════════════════════════════════════════════════════════
-// Strategy toast
-// ═══════════════════════════════════════════════════════════
-let toastTimer = null;
-
-function showToast(mainText, isCorrect, autoHide = true) {
-  const toast = document.getElementById('strategy-toast');
-  toast.innerHTML = mainText;
-  toast.classList.add('visible');
-
-  if (toastTimer) clearTimeout(toastTimer);
-  if (autoHide) {
-    toastTimer = setTimeout(() => toast.classList.remove('visible'), 3000);
+  const live = new Set();
+  const playing = state.phase === 'PLAYER_TURN';
+  state.seats.forEach((hands, s) => hands.forEach((hand, h) => {
+    const key = `h:${s}:${h}`;
+    live.add(key);
+    const active = playing && s === state.active_seat && h === state.active_hand_idx;
+    let html = handTotalHTML(hand);
+    if (outcomes) {
+      const hr = outcomes[s][h];
+      // The total pill already says "Bust" / "Blackjack", so the outcome tag adds what's new
+      const words = { win: 'Win', blackjack: 'Paid 3 to 2', lose: 'Lose', bust: '', push: 'Push' };
+      const amount = state.mode === 'bankroll' && hr.payout !== 0 ? `${hr.payout > 0 ? '+' : ''}${money(hr.payout)}` : '';
+      const text = [words[hr.outcome], amount].filter(Boolean).join(' ');
+      if (text) html += `<span class="outcome ${hr.outcome}">${text}</span>`;
+    } else if (state.mode === 'bankroll') {
+      html += `<span class="bet-tag">${money(hand.bet)}${hand.doubled ? ' doubled' : ''}</span>`;
+    }
+    const cls = active ? 'active' : (playing && !(s === state.active_seat && h === state.active_hand_idx) ? 'dim' : '');
+    table.setLabel(key, table.handLabelPos(s, h, hands.length), html, cls);
+  }));
+  for (const key of [...table.labels.keys()]) {
+    if (key.startsWith('h:') && !live.has(key)) table.removeLabel(key);
   }
-}
 
-function showStrategyToast(feedback) {
-  if (!feedback) return;
-  if (feedback.was_correct) {
-    showToast(
-      `<div class="toast-correct">✓ Correct — ${feedback.player_action_name}</div>` +
-      `<div class="toast-reason">${feedback.reason}</div>`,
-      true
-    );
+  const d = state.dealer;
+  if (d) {
+    let html;
+    if (d.total === undefined) {
+      const up = d.cards[0];
+      html = `<span class="total">${up.rank}<small>showing</small></span>`;
+    } else {
+      html = handTotalHTML(d);
+    }
+    table.setLabel('dealer', table.dealerLabelPos(), html);
+  }
+
+  if (playing) {
+    table.setActive(state.active_seat, state.active_hand_idx, state.seats[state.active_seat].length);
   } else {
-    showToast(
-      `<div class="toast-wrong">✗ Strategy says: <strong>${feedback.correct_action_name}</strong> (you chose ${feedback.player_action_name})</div>` +
-      `<div class="toast-reason">${feedback.reason}</div>`,
-      false
-    );
+    table.setActive(null);
   }
+  renderButtons(state);
 }
 
-// ═══════════════════════════════════════════════════════════
-// Inline round results
-// ═══════════════════════════════════════════════════════════
-function showRoundResults(state, result) {
-  // Append outcome badges to each rendered player-hand
-  const seatEls = document.querySelectorAll('#seats-area .seat');
-  result.seat_results.forEach((hands, seatIdx) => {
-    const handEls = seatEls[seatIdx]?.querySelectorAll('.player-hand') || [];
-    hands.forEach((hr, handIdx) => {
-      const handEl = handEls[handIdx];
-      if (!handEl) return;
-
-      const badge = document.createElement('div');
-      badge.className = `outcome-badge outcome-${hr.outcome}`;
-      badge.textContent = hr.outcome.toUpperCase();
-      handEl.appendChild(badge);
-
-      if (state.mode === 'bankroll') {
-        const payoutEl = document.createElement('div');
-        payoutEl.className = `result-payout ${hr.payout > 0 ? 'positive' : hr.payout < 0 ? 'negative' : 'zero'}`;
-        payoutEl.textContent = hr.payout >= 0 ? `+$${hr.payout}` : `-$${Math.abs(hr.payout)}`;
-        handEl.appendChild(payoutEl);
-      }
-    });
-  });
-
-  // Round summary line
-  const summaryEl = document.getElementById('round-summary');
-  const parts = [];
-  const acc = state.strategy_accuracy;
-  if (acc !== null && state.total_decisions > 0) {
-    parts.push(`Accuracy: ${acc}% (${state.correct_decisions}/${state.total_decisions})`);
-  }
-  if (state.mode === 'bankroll' && state.bankroll !== null) {
-    parts.push(`Bankroll: $${state.bankroll}`);
-  }
-  if (parts.length > 0) {
-    summaryEl.textContent = parts.join('  ·  ');
-    summaryEl.style.display = '';
-  }
+function renderButtons(state) {
+  const can = state.phase === 'PLAYER_TURN' && !Game.busy;
+  $('btn-hit').disabled = !can;
+  $('btn-stand').disabled = !can;
+  $('btn-double').disabled = !can || !state.active_can_double;
+  $('btn-split').disabled = !can || !state.active_can_split;
 }
 
-// ═══════════════════════════════════════════════════════════
-// Dealer animation then finish
-// ═══════════════════════════════════════════════════════════
-async function runDealerAndFinish() {
-  renderActionButtons({ phase: 'DEALER_TURN' });
+function describe(state) {
+  if (state.phase !== 'PLAYER_TURN') return '';
+  const hand = state.seats[state.active_seat][state.active_hand_idx];
+  const where = state.num_seats > 1 || state.seats[state.active_seat].length > 1
+    ? `Hand ${state.active_seat + 1}${state.seats[state.active_seat].length > 1 ? `, split ${state.active_hand_idx + 1}` : ''}: ` : '';
+  return `${where}${hand.is_soft ? 'soft ' : ''}${hand.total}. Dealer shows ${state.dealer.cards[0].rank}.`;
+}
 
+// ─── Flow ─────────────────────────────────────────────────────────────────
+async function startGame(mode = Game.mode, seats = Game.numSeats) {
+  Game.id = uuid();
+  Game.mode = mode;
+  Game.numSeats = seats;
+  lastBankroll = null;
   let data;
   try {
-    data = await api('/api/finish-round', { game_id: Game.id });
-  } catch (e) {
-    console.error('finish-round failed:', e);
-    return;
-  }
-
-  // Flip hole card if it's still in the DOM (only present when dealer was hidden during player turn)
-  try {
-    const flipContainer = document.getElementById('hole-card-flip');
-    if (flipContainer) {
-      const realCard = data.result.dealer_hand.cards[1];
-      if (realCard) flipHoleCard(flipContainer, realCard);
-      await sleep(400);
-    }
-  } catch (e) {
-    console.warn('hole card flip error (non-fatal):', e);
-  }
-
-  // Animate any extra dealer cards one by one
-  try {
-    const drawn = data.dealer_cards_drawn || 0;
-    if (drawn > 0 && data.result.dealer_hand.cards.length > 2) {
-      const row = document.getElementById('dealer-cards');
-      const allDealerCards = data.result.dealer_hand.cards;
-      const existingCount = allDealerCards.length - drawn;
-      for (let i = existingCount; i < allDealerCards.length; i++) {
-        await sleep(420);
-        const el = makeCard(allDealerCards[i], true);
-        row.appendChild(el);
-        const isLast = allDealerCards[i + 1] === undefined;
-        document.getElementById('dealer-total').textContent = isLast
-          ? `${data.result.dealer_hand.total}${data.result.dealer_hand.is_soft ? ' (soft)' : ''}${data.result.dealer_hand.is_busted ? ' — BUST' : ''}`
-          : '...';
-      }
-    }
-  } catch (e) {
-    console.warn('dealer animation error (non-fatal):', e);
-  }
-
-  await sleep(400);
-  renderTable(data.state, false);
-  showRoundResults(data.state, data.result);
+    data = await api('/api/new-game', { game_id: Game.id, mode, num_seats: seats });
+  } catch { return; }
+  setScreen('transit');
+  table.setSeats(seats);
+  table.resetDiscard();
+  updateHud(data.state);
+  await table.sitDown(mode === 'bankroll' ? 'betting' : 'play');
+  if (mode === 'bankroll') enterBetting(data.state);
+  else await dealRound();
 }
 
-function sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
-}
+// Betting
+function enterBetting(state) {
+  Game.state = state;
+  const bankroll = state.bankroll;
+  let bets = Game.lastBets.length === Game.numSeats ? [...Game.lastBets] : Array(Game.numSeats).fill(25);
+  if (bets.reduce((a, b) => a + b, 0) > bankroll) bets = Array(Game.numSeats).fill(0);
+  Game.bets = bets;
 
-// ═══════════════════════════════════════════════════════════
-// Flow controllers
-// ═══════════════════════════════════════════════════════════
-async function startGame() {
-  Game.id = crypto.randomUUID();
-  Game.mode = document.querySelector('#mode-toggle .toggle-btn.active').dataset.value;
-  Game.numSeats = parseInt(document.querySelector('#seats-toggle .toggle-btn.active').dataset.value);
-
-  const data = await api('/api/new-game', {
-    game_id: Game.id,
-    mode: Game.mode,
-    num_seats: Game.numSeats,
-  });
-
-  Game.state = data.state;
-
-  if (Game.mode === 'bankroll') {
-    setupBettingScreen(data.state);
-    showScreen('betting');
-  } else {
-    // Practice mode — skip betting, go straight to deal
-    await dealRound();
+  const wrap = $('bet-seats');
+  wrap.innerHTML = '';
+  for (let s = 0; s < Game.numSeats; s++) {
+    const seat = document.createElement('div');
+    seat.className = 'bet-seat';
+    seat.innerHTML = `
+      <div class="bet-seat-head">
+        ${Game.numSeats > 1 ? `<span class="bet-seat-name">Hand ${s + 1}</span>` : ''}
+        <span class="bet-seat-amount" id="bet-amount-${s}"></span>
+      </div>
+      <div class="chips">
+        ${[5, 25, 100, 500].map(v => `<button type="button" class="chip-btn" data-seat="${s}" data-v="${v}" aria-label="Add $${v} to hand ${s + 1}">${v}</button>`).join('')}
+        <button type="button" class="chip-clear" data-seat="${s}" data-clear>Clear</button>
+      </div>`;
+    wrap.appendChild(seat);
   }
+  table.setBetPreview(Game.bets);
+  renderBets();
+  setScreen('betting');
+  if (table.view !== 'betting') table.sitDown('betting', 0.8);
 }
 
-function setupBettingScreen(state) {
-  document.getElementById('bankroll-display').textContent =
-    `Bankroll: $${state.bankroll}`;
-
-  const grid = document.getElementById('bet-inputs');
-  grid.innerHTML = '';
-  for (let i = 0; i < Game.numSeats; i++) {
-    const row = document.createElement('div');
-    row.className = 'bet-row';
-    row.innerHTML = `
-      <label>Seat ${i + 1}</label>
-      <input class="bet-input" type="number" id="bet-seat-${i}" value="25" min="1" max="${state.bankroll}" placeholder="Bet">
-    `;
-    grid.appendChild(row);
-  }
+function renderBets() {
+  const bankroll = Game.state.bankroll;
+  const total = Game.bets.reduce((a, b) => a + b, 0);
+  Game.bets.forEach((b, s) => { $(`bet-amount-${s}`).textContent = money(b); });
+  document.querySelectorAll('.chip-btn').forEach(btn => { btn.disabled = total + Number(btn.dataset.v) > bankroll; });
+  $('bet-total').textContent = Game.bets.some(b => b === 0)
+    ? (Game.numSeats > 1 ? 'Every hand needs a bet' : 'Tap a chip to bet')
+    : `${money(total)} on the table, ${money(bankroll - total)} behind`;
+  $('btn-deal').disabled = Game.bets.some(b => b === 0);
 }
+
+$('bet-seats').addEventListener('click', e => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const s = Number(btn.dataset.seat);
+  if (btn.hasAttribute('data-clear')) Game.bets[s] = 0;
+  else Game.bets[s] += Number(btn.dataset.v);
+  table.setBetPreview(Game.bets);
+  renderBets();
+});
 
 async function placeBetsAndDeal() {
-  const bets = [];
-  for (let i = 0; i < Game.numSeats; i++) {
-    bets.push(parseInt(document.getElementById(`bet-seat-${i}`).value) || 1);
-  }
-  await api('/api/bet', { game_id: Game.id, bets });
+  if (Game.busy || Game.bets.some(b => b === 0)) return;
+  try {
+    await api('/api/bet', { game_id: Game.id, bets: Game.bets });
+  } catch { return; }
+  Game.lastBets = [...Game.bets];
+  setScreen('dealer');
+  await table.sitDown('play', 0.7);
   await dealRound();
 }
 
 async function dealRound() {
-  // Reset toast
-  document.getElementById('strategy-toast').classList.remove('visible');
-  document.getElementById('banner-reshuffle').style.display = 'none';
-
-  showScreen('table');
-
-  const data = await api('/api/deal', { game_id: Game.id });
-  renderTable(data.state, true);
-
-  if (data.state.reshuffled) {
-    const banner = document.getElementById('banner-reshuffle');
-    banner.style.display = '';
-    setTimeout(() => banner.style.display = 'none', 3500);
+  Game.busy = true;
+  hideFeedback();
+  setScreen('dealer');
+  let data;
+  try {
+    data = await api('/api/deal', { game_id: Game.id });
+  } catch {
+    Game.busy = false;
+    if (Game.mode === 'bankroll') setScreen('betting');
+    return;
   }
+  if (data.state.reshuffled) {
+    table.resetDiscard();
+    notice('Shoe reshuffled. The count starts again at zero.');
+  }
+  await table.sync(data.state, { stagger: 0.2 });
+  Game.busy = false;
+  applyState(data.state);
 
-  // If no player turn (all blackjacks or immediate dealer turn), run dealer immediately
   if (data.state.phase === 'DEALER_TURN') {
-    await sleep(800);
-    await runDealerAndFinish();
+    await finishRound();
+  } else {
+    setScreen('playing');
+    announce(describe(data.state));
   }
 }
 
-let actionInFlight = false;
-
 async function takeAction(action) {
-  // Ignore repeat clicks / key presses until the server responds
-  if (actionInFlight) return;
-  actionInFlight = true;
-  document.querySelectorAll('.action-btn').forEach(b => b.disabled = true);
+  const state = Game.state;
+  if (Game.busy || !state || state.phase !== 'PLAYER_TURN') return;
+  if (action === 'd' && !state.active_can_double) return;
+  if (action === 'p' && !state.active_can_split) return;
+  Game.busy = true;
+  renderButtons(state);
 
   let data;
   try {
     data = await api('/api/action', { game_id: Game.id, action });
-  } catch (e) {
-    // Re-enable buttons so the player can try again
-    renderActionButtons(Game.state);
+  } catch {
+    Game.busy = false;
+    renderButtons(state);
     return;
-  } finally {
-    actionInFlight = false;
   }
+  if (data.strategy_feedback) showStrategy(data.strategy_feedback);
+  await table.sync(data.state, { stagger: 0.22 });
+  Game.busy = false;
+  applyState(data.state);
 
-  renderTable(data.state, false);
+  if (data.state.phase === 'DEALER_TURN') await finishRound();
+  else announce(describe(data.state));
+}
 
-  if (data.strategy_feedback) {
-    showStrategyToast(data.strategy_feedback);
+async function finishRound() {
+  Game.busy = true;
+  setScreen('dealer');
+  table.setActive(null);
+  let data;
+  try {
+    data = await api('/api/finish-round', { game_id: Game.id });
+  } catch { Game.busy = false; return; }
+
+  // Reveal the hole card, then each dealer draw with a beat between
+  await table.sync(data.state, { stagger: 0.6 });
+  const { result, state } = data;
+
+  // Hold the bankroll display until the chips have moved
+  const shown = { ...state, bankroll: Game.state.bankroll };
+  applyState(Game.mode === 'bankroll' ? shown : state, result.seat_results);
+
+  result.seat_results.forEach((hands, s) => hands.forEach((hr, h) => {
+    if (hr.outcome === 'blackjack') table.burst(s, h, hands.length);
+  }));
+  if (state.mode === 'bankroll') await table.settleChips(result);
+  updateHud(state);
+  Game.state = state;
+  Game.busy = false;
+
+  // Round summary
+  const all = result.seat_results.flat();
+  const checks = all.flatMap(hr => hr.strategy_checks);
+  const right = checks.filter(c => c.was_correct).length;
+  const parts = [];
+  if (state.mode === 'bankroll') {
+    const net = all.reduce((a, hr) => a + hr.payout, 0);
+    parts.push(net > 0 ? `<strong>You won ${money(net)}.</strong>` : net < 0 ? `<strong>You lost ${money(-net)}.</strong>` : '<strong>You broke even.</strong>');
   }
+  parts.push(checks.length
+    ? `${right} of ${checks.length} decision${checks.length === 1 ? '' : 's'} matched basic strategy.`
+    : 'No decisions to make this round.');
+  $('round-summary').innerHTML = parts.join(' ');
+  const dealer = result.dealer_hand;
+  announce(`Dealer ${dealer.is_blackjack ? 'has blackjack' : dealer.is_busted ? `busts with ${dealer.total}` : `has ${dealer.total}`}. ${$('round-summary').textContent}`);
 
-  if (data.state.phase === 'DEALER_TURN') {
-    await sleep(600);
-    await runDealerAndFinish();
+  if (state.mode === 'bankroll' && state.bankroll <= 0) {
+    $('broke-detail').textContent = `You played ${state.hands_played} hands and got ${state.correct_decisions} of ${state.total_decisions} decisions right.`;
+    setScreen('broke');
+    $('btn-restart').focus();
+  } else {
+    setScreen('roundover');
+    $('btn-next').focus({ preventScroll: true });
   }
 }
 
 async function nextHand() {
-  document.getElementById('strategy-toast').classList.remove('visible');
+  if (Game.busy) return;
+  Game.busy = true;
+  hideFeedback();
+  setScreen('transit');
+  await table.clearRound();
   let data;
   try {
     data = await api('/api/next-round', { game_id: Game.id });
-  } catch (e) {
-    return;
-  }
+  } catch { Game.busy = false; setScreen('roundover'); return; }
+  Game.busy = false;
   Game.state = data.state;
-
-  if (Game.mode === 'bankroll') {
-    setupBettingScreen(data.state);
-    showScreen('betting');
-  } else {
-    await dealRound();
-  }
+  if (Game.mode === 'bankroll') enterBetting(data.state);
+  else await dealRound();
 }
 
-// ═══════════════════════════════════════════════════════════
-// Count reveal
-// ═══════════════════════════════════════════════════════════
-async function revealCount() {
-  const popover = document.getElementById('count-popover');
-  if (popover.style.display !== 'none') {
-    popover.style.display = 'none';
+async function leaveTable() {
+  if (Game.busy) return;
+  closeCount();
+  hideFeedback();
+  setScreen('transit');
+  await table.clearRound();
+  table.startIntro();
+  setScreen('setup');
+  $('btn-start').focus({ preventScroll: true });
+}
+
+// ─── Count ────────────────────────────────────────────────────────────────
+function closeCount() {
+  $('count-popover').hidden = true;
+  $('btn-count').setAttribute('aria-expanded', 'false');
+}
+async function toggleCount() {
+  if (!$('count-popover').hidden) { closeCount(); return; }
+  let data;
+  try { data = await api(`/api/count?game_id=${Game.id}`); } catch { return; }
+  const fmt = n => (n > 0 ? `+${n}` : `${n}`);
+  const set = (id, val, signed) => {
+    const el = $(id);
+    el.textContent = val;
+    el.className = signed > 0 ? 'pos' : signed < 0 ? 'neg' : '';
+  };
+  set('count-running', fmt(data.running_count), data.running_count);
+  set('count-true', fmt(Number(data.true_count.toFixed(1))), data.true_count);
+  set('count-decks', data.decks_remaining.toFixed(1), 0);
+  $('count-popover').hidden = false;
+  $('btn-count').setAttribute('aria-expanded', 'true');
+}
+
+// ─── Wiring ───────────────────────────────────────────────────────────────
+function initSegmented(id, onChange) {
+  const group = $(id);
+  group.addEventListener('click', e => {
+    const btn = e.target.closest('.seg');
+    if (!btn) return;
+    group.querySelectorAll('.seg').forEach(b => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', String(on));
+    });
+    onChange(btn.dataset.value);
+  });
+}
+initSegmented('mode-toggle', v => { Game.mode = v; });
+initSegmented('seats-toggle', v => { Game.numSeats = Number(v); });
+
+$('btn-start').addEventListener('click', () => startGame());
+$('btn-deal').addEventListener('click', placeBetsAndDeal);
+$('btn-next').addEventListener('click', nextHand);
+$('btn-leave').addEventListener('click', leaveTable);
+$('btn-count').addEventListener('click', toggleCount);
+$('btn-restart').addEventListener('click', () => { Game.lastBets = []; startGame('bankroll', Game.numSeats); });
+document.querySelectorAll('.act').forEach(btn => btn.addEventListener('click', () => takeAction(btn.dataset.action)));
+
+const KEY_ACTIONS = { h: 'btn-hit', s: 'btn-stand', d: 'btn-double', p: 'btn-split' };
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  const screen = document.body.dataset.screen;
+  const key = e.key.toLowerCase();
+  const onButton = e.target instanceof HTMLButtonElement;
+
+  if (key === 'escape') { closeCount(); return; }
+  if (key === 'c' && ['playing', 'dealer', 'roundover', 'betting'].includes(screen)) { toggleCount(); return; }
+
+  if (screen === 'playing' && KEY_ACTIONS[key]) {
+    const btn = $(KEY_ACTIONS[key]);
+    if (btn.disabled) return;
+    btn.classList.add('pressed');
+    setTimeout(() => btn.classList.remove('pressed'), 160);
+    takeAction(btn.dataset.action);
     return;
   }
-
-  const data = await api(`/api/count?game_id=${Game.id}`);
-  const rc = data.running_count;
-  const tc = data.true_count;
-
-  const rcEl = document.getElementById('count-running');
-  const tcEl = document.getElementById('count-true');
-  const decksEl = document.getElementById('count-decks');
-
-  rcEl.textContent = rc >= 0 ? `+${rc}` : `${rc}`;
-  rcEl.className = `count-value ${rc > 0 ? 'positive' : rc < 0 ? 'negative' : ''}`;
-
-  tcEl.textContent = tc >= 0 ? `+${tc.toFixed(1)}` : `${tc.toFixed(1)}`;
-  tcEl.className = `count-value ${tc > 0 ? 'positive' : tc < 0 ? 'negative' : ''}`;
-
-  decksEl.textContent = data.decks_remaining.toFixed(1);
-  decksEl.className = 'count-value';
-
-  popover.style.display = '';
-}
-
-// ═══════════════════════════════════════════════════════════
-// Event listeners
-// ═══════════════════════════════════════════════════════════
-function initToggleGroups() {
-  document.querySelectorAll('.toggle-group').forEach(group => {
-    group.querySelectorAll('.toggle-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        group.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-      });
-    });
-  });
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  initToggleGroups();
-
-  document.getElementById('btn-start').addEventListener('click', startGame);
-  document.getElementById('btn-deal').addEventListener('click', placeBetsAndDeal);
-
-  document.querySelectorAll('.action-btn').forEach(btn => {
-    btn.addEventListener('click', () => takeAction(btn.dataset.action));
-  });
-
-  document.getElementById('btn-count').addEventListener('click', revealCount);
-  document.getElementById('count-close').addEventListener('click', () => {
-    document.getElementById('count-popover').style.display = 'none';
-  });
-
-  document.getElementById('btn-next-hand').addEventListener('click', nextHand);
-  document.getElementById('btn-new-game').addEventListener('click', () => showScreen('setup'));
-
-  // Keyboard shortcuts on table screen
-  document.addEventListener('keydown', e => {
-    const state = Game.state;
-    if (!state || state.phase !== 'PLAYER_TURN') return;
-    if (document.getElementById('screen-table').classList.contains('active')) {
-      switch (e.key.toLowerCase()) {
-        case 'h': takeAction('h'); break;
-        case 's': takeAction('s'); break;
-        case 'd': if (state.active_can_double) takeAction('d'); break;
-        case 'p': if (state.active_can_split) takeAction('p'); break;
-        case 'c': revealCount(); break;
-      }
-    }
-  });
+  if (key === 'enter' && !onButton) {
+    if (screen === 'betting') placeBetsAndDeal();
+    else if (screen === 'roundover') nextHand();
+  }
 });
+
+// ─── Boot ─────────────────────────────────────────────────────────────────
+(async () => {
+  try {
+    await table.init();
+  } catch (err) {
+    console.error(err);
+    $('veil').querySelector('span').textContent = "This browser couldn't start WebGL, which the table needs. Try a current version of Chrome, Firefox or Safari.";
+    return;
+  }
+  table.startIntro();
+  setScreen('setup');
+  $('btn-start').focus({ preventScroll: true });
+})();
