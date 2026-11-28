@@ -301,8 +301,12 @@ async function takeAction(action) {
   Game.busy = false;
   applyState(data.state);
 
-  if (data.state.phase === 'DEALER_TURN') await finishRound();
-  else announce(describe(data.state));
+  if (data.state.phase === 'DEALER_TURN') {
+    // Let the player's last card settle before the dealer turns the hole card
+    Game.busy = true;
+    await new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450));
+    await finishRound();
+  } else announce(describe(data.state));
 }
 
 async function finishRound() {

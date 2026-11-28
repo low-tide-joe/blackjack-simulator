@@ -80,11 +80,12 @@ def serialize_round_result(result: RoundResult) -> dict:
 
 
 def serialize_game_state(engine: GameEngine) -> dict:
-    in_player_turn = engine.phase == RoundPhase.PLAYER_TURN
+    # Keep the hole card down until the dealer actually plays (finish-round)
+    hide_hole = engine.phase in (RoundPhase.PLAYER_TURN, RoundPhase.DEALER_TURN)
 
     dealer = None
     if engine.dealer_hand is not None:
-        dealer = serialize_hand(engine.dealer_hand, hide_hole=in_player_turn)
+        dealer = serialize_hand(engine.dealer_hand, hide_hole=hide_hole)
 
     seats = [
         [serialize_hand(hand) for hand in seat_hands]
