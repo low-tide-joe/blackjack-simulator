@@ -387,7 +387,7 @@ export class Table3D {
       });
     };
     arcText('Blackjack pays 3 to 2', 3.3, 'italic 500 70px "Bodoni Moda"', C.brass, 1.02);
-    arcText('Dealer must stand on all 17s', 2.78, '500 30px "Instrument Sans"', 'rgba(243,236,220,0.5)', 1.18);
+    arcText('Dealer must hit soft 17', 2.78, '500 30px "Instrument Sans"', 'rgba(243,236,220,0.5)', 1.18);
 
     // betting circles
     for (const { x, z } of this._betSpots()) {

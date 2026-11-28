@@ -22,7 +22,7 @@ A terminal-based blackjack simulator written in Python. Play single or multi-han
 | Rule | Value |
 |------|-------|
 | Decks | 6 |
-| Dealer soft 17 | Stand (S17) |
+| Dealer soft 17 | Hit (H17) |
 | Blackjack payout | 3:2 |
 | Double down | Any two cards |
 | Double after split | Yes |
@@ -103,7 +103,7 @@ Only valid commands for the current hand are shown in the prompt — for example
 
 ## Basic strategy feedback
 
-After **every** action, the game checks your decision against mathematically correct basic strategy for 6-deck S17 DAS and gives immediate feedback:
+After **every** action, the game checks your decision against mathematically correct basic strategy for 6-deck H17 DAS and gives immediate feedback:
 
 ```
 ✓ Correct!  Double hard 11 vs dealer 6 — high EV double opportunity
@@ -128,20 +128,21 @@ The correct action for every situation is stored in three lookup tables in `blac
 - **Soft totals** — player soft 13–20 (A+2 through A+9) vs dealer 2–A
 - **Pairs** — each pair rank vs dealer 2–A
 
-The tables follow the standard 6-deck, S17, DAS basic strategy chart. Key rules to know:
+The tables follow the standard 6-deck, H17, DAS basic strategy chart (no surrender). Key rules to know:
 
 | Situation | Correct play |
 |-----------|-------------|
 | Hard 8 or less | Always hit |
 | Hard 9 | Double vs dealer 3–6, otherwise hit |
 | Hard 10 | Double vs dealer 2–9, otherwise hit |
-| Hard 11 | Double vs dealer 2–10, hit vs ace |
+| Hard 11 | Always double |
 | Hard 12 | Stand vs dealer 4–6, otherwise hit |
 | Hard 13–16 | Stand vs dealer 2–6, otherwise hit |
 | Hard 17+ | Always stand |
 | Soft 17 (A+6) | Always hit |
-| Soft 18 (A+7) | Double vs 3–6, stand vs 7–8, hit vs 9/10/A |
-| Soft 19–20 | Always stand |
+| Soft 18 (A+7) | Double vs 2–6, stand vs 7–8, hit vs 9/10/A |
+| Soft 19 (A+8) | Double vs 6, otherwise stand |
+| Soft 20 | Always stand |
 | Pair of aces | Always split |
 | Pair of 8s | Always split |
 | Pair of 10s | Never split — 20 is a great hand |

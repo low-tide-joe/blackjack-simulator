@@ -54,10 +54,13 @@ def bet():
     if engine.phase != RoundPhase.BETTING:
         return jsonify({"error": "Not in betting phase"}), 400
 
+    if not isinstance(bets, list) or len(bets) != engine.num_seats:
+        return jsonify({"error": f"Expected {engine.num_seats} bet(s)"}), 400
+
     try:
         for i, amount in enumerate(bets):
             engine.set_bet(i, int(amount))
-    except ValueError as e:
+    except (TypeError, ValueError) as e:
         return jsonify({"error": str(e)}), 400
 
     return jsonify({"state": serialize_game_state(engine)})

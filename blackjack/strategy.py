@@ -1,5 +1,6 @@
 """
-Basic strategy tables for 6-deck, dealer stands on soft 17, double after split allowed.
+Basic strategy tables for 6-deck, dealer hits soft 17 (H17), double after split allowed,
+no surrender.
 Actions: H=Hit, S=Stand, D=Double (else hit), P=Split, DS=Double (else stand)
 
 Dealer upcard columns: 2, 3, 4, 5, 6, 7, 8, 9, 10, A
@@ -21,7 +22,7 @@ _HARD = {
     8:  [ "H", "H", "H", "H", "H", "H", "H", "H", "H", "H"],
     9:  [ "H", "D", "D", "D", "D", "H", "H", "H", "H", "H"],
     10: [ "D", "D", "D", "D", "D", "D", "D", "D", "H", "H"],
-    11: [ "D", "D", "D", "D", "D", "D", "D", "D", "D", "H"],
+    11: [ "D", "D", "D", "D", "D", "D", "D", "D", "D", "D"],
     12: [ "H", "H", "S", "S", "S", "H", "H", "H", "H", "H"],
     13: [ "S", "S", "S", "S", "S", "H", "H", "H", "H", "H"],
     14: [ "S", "S", "S", "S", "S", "H", "H", "H", "H", "H"],
@@ -41,8 +42,8 @@ _SOFT = {
     15: [ "H", "H", "D", "D", "D", "H", "H", "H", "H", "H"],
     16: [ "H", "H", "D", "D", "D", "H", "H", "H", "H", "H"],
     17: [ "H", "D", "D", "D", "D", "H", "H", "H", "H", "H"],
-    18: ["DS","DS", "D", "D", "D", "S", "S", "H", "H", "H"],
-    19: [ "S", "S", "S", "S", "S", "S", "S", "S", "S", "S"],
+    18: ["DS","DS","DS","DS","DS", "S", "S", "H", "H", "H"],
+    19: [ "S", "S", "S", "S","DS", "S", "S", "S", "S", "S"],
     20: [ "S", "S", "S", "S", "S", "S", "S", "S", "S", "S"],
 }
 
@@ -81,7 +82,6 @@ _DETAIL_REASONS = {
     ("hard", 9,  "D"):  "Double hard 9 vs dealer {d} — good doubling spot",
     ("hard", 10, "D"):  "Double hard 10 vs dealer {d} — strong double",
     ("hard", 11, "D"):  "Double hard 11 vs dealer {d} — best double in the game",
-    ("hard", 11, "H"):  "Hit hard 11 vs dealer A — in a 6-deck game where the dealer stands on soft 17, this is the one 11 you don't double",
     ("hard", 12, "S"):  "Stand hard 12 vs dealer {d} — let dealer bust",
     ("hard", 12, "H"):  "Hit hard 12 vs dealer {d} — dealer too strong to stand",
     ("hard", 13, "H"):  "Hit hard 13 vs dealer {d} — dealer won't bust enough",
@@ -90,6 +90,7 @@ _DETAIL_REASONS = {
     ("hard", 16, "H"):  "Hit hard 16 vs dealer {d} — dealer too strong",
     # soft
     ("soft", 18, "DS"): "Double soft 18 vs dealer {d} — strong soft double",
+    ("soft", 19, "DS"): "Double soft 19 vs dealer 6 — the dealer hitting soft 17 makes a 6 bust more often",
     ("soft", 18, "H"):  "Hit soft 18 vs dealer {d} — dealer too strong to stand",
     ("soft", 17, "H"):  "Hit soft 17 — always hit, you can't bust",
     # pairs

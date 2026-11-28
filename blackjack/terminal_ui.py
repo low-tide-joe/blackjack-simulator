@@ -179,7 +179,7 @@ def display_welcome() -> None:
     print(f"""
 {_BOLD}{'═' * 60}
   BLACKJACK SIMULATOR
-  6-deck | S17 | DAS | 3:2 BJ
+  6-deck | H17 | DAS | 3:2 BJ
 {'═' * 60}{_RESET}
 """)
 

@@ -195,6 +195,9 @@ class GameEngine:
             reason = f"Hit {kind} {hand.total} vs dealer {upcard} — doubling isn't allowed here, so hit"
         elif correct_action == "DS":
             resolved_correct = "D" if can_double else "S"
+            if not can_double:
+                upcard = "A" if dealer_upcard == 11 else str(dealer_upcard)
+                reason = f"Stand soft {hand.total} vs dealer {upcard} — doubling isn't allowed here, so stand"
 
         # Map action enum back to strategy letter
         action_map = {Action.HIT: "H", Action.STAND: "S", Action.DOUBLE: "D", Action.SPLIT: "P"}
@@ -236,7 +239,7 @@ class GameEngine:
         return result
 
     def dealer_play(self) -> None:
-        """Run dealer's turn: hit until 17+ (stands on soft 17)."""
+        """Run dealer's turn: hit until 17+, and hit soft 17 (H17)."""
         assert self._phase == RoundPhase.DEALER_TURN
         # Reveal hole card — it now counts
         if not self._hole_card_counted:
@@ -248,10 +251,14 @@ class GameEngine:
             not (h.is_busted or h.is_blackjack)
             for hands in self._seats for h in hands
         )
-        # Dealer stands on all 17s (S17 rule)
-        while live and self._dealer_hand.total < 17:
+        # Dealer hits soft 17 (H17 rule), stands on hard 17+
+        while live and self._dealer_needs_card():
             self._deal_to(self._dealer_hand)
         self._phase = RoundPhase.SETTLEMENT
+
+    def _dealer_needs_card(self) -> bool:
+        d = self._dealer_hand
+        return d.total < 17 or (d.total == 17 and d.is_soft)
 
     def settle(self) -> RoundResult:
         """Resolve all hands, update bankroll, return results."""

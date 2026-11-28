@@ -1,5 +1,5 @@
 """
-Spot-check basic strategy lookups against the published 6-deck S17 DAS chart.
+Spot-check basic strategy lookups against the published 6-deck H17 DAS chart.
 Tests cover representative cells from each table section.
 """
 import pytest
@@ -41,9 +41,9 @@ class TestHardTotals:
         h = make_hand(("6", "S"), ("4", "H"))
         assert action(h, 10) == "H"
 
-    def test_hard_11_vs_ace_hit(self):
+    def test_hard_11_vs_ace_double(self):
         h = make_hand(("7", "S"), ("4", "H"))
-        assert action(h, 11) == "H"
+        assert action(h, 11) == "D"
 
     def test_hard_11_vs_10_double(self):
         h = make_hand(("7", "S"), ("4", "H"))
@@ -101,9 +101,17 @@ class TestSoftTotals:
         h = make_hand(("A", "S"), ("7", "H"))
         assert action(h, 9) == "H"
 
-    def test_soft_19_vs_6_stand(self):
+    def test_soft_19_vs_6_double_stand(self):
         h = make_hand(("A", "S"), ("8", "H"))
-        assert action(h, 6) == "S"
+        assert action(h, 6) == "DS"
+
+    def test_soft_19_vs_5_stand(self):
+        h = make_hand(("A", "S"), ("8", "H"))
+        assert action(h, 5) == "S"
+
+    def test_soft_18_vs_4_double_stand(self):
+        h = make_hand(("A", "S"), ("7", "H"))
+        assert action(h, 4) == "DS"
 
     def test_soft_20_always_stand(self):
         h = make_hand(("A", "S"), ("9", "H"))

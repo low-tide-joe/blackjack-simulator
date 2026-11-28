@@ -136,6 +136,31 @@ class TestDealerPlay:
         # Dealer had 9+7=16, hits, gets 5 → 21
         assert engine.dealer_hand.total >= 17
 
+    def test_dealer_hits_soft_17(self):
+        engine = GameEngine(num_seats=1, mode="practice")
+        # player K,10 ; dealer A,6 (soft 17) → must hit, draws 3 → 20
+        seq = [c("K"), c("A"), c("10"), c("6"), c("3")]
+        shoe = _make_shoe_from_cards(seq)
+        engine.shoe = shoe
+        engine.counter._shoe = shoe
+        engine.deal_round()
+        engine.player_action(Action.STAND)
+        engine.dealer_play()
+        assert len(engine.dealer_hand.cards) == 3
+        assert engine.dealer_hand.total == 20
+
+    def test_dealer_stands_on_hard_17(self):
+        engine = GameEngine(num_seats=1, mode="practice")
+        seq = [c("K"), c("10"), c("10"), c("7")]
+        shoe = _make_shoe_from_cards(seq)
+        engine.shoe = shoe
+        engine.counter._shoe = shoe
+        engine.deal_round()
+        engine.player_action(Action.STAND)
+        engine.dealer_play()
+        assert len(engine.dealer_hand.cards) == 2
+        assert engine.dealer_hand.total == 17
+
 
 class TestSettlement:
     def _play_and_settle(self, player_cards, dealer_cards, action=Action.STAND, extra=[]):
