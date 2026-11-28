@@ -832,7 +832,8 @@ export class Table3D {
    * Bring the 3D table in line with a serialized game state.
    * New cards are dealt from the shoe; moved cards slide; revealed cards flip.
    */
-  async sync(state, { stagger = 0.2 } = {}) {
+  async sync(state, { stagger = 0.2, onReveal } = {}) {
+    const revealed = cd => () => onReveal?.(cd);
     const targets = [];
     if (state.dealer) {
       const n = state.dealer.cards.length;
@@ -878,7 +879,7 @@ export class Table3D {
         c.mesh.userData.front.material = this._faceMat(t.cd.rank, t.cd.suit);
         c.id = id;
         c.faceUp = true;
-        jobs.push(this._flip(c, true, 0));
+        jobs.push(this._flip(c, true, 0).then(revealed(t.cd)));
         flips++;
       }
       c.key = t.key;
@@ -894,7 +895,8 @@ export class Table3D {
       mesh.rotation.set(0, -0.5, Math.PI);
       const c = { key: t.key, group: t.group, id: idOf(t.cd), mesh, faceUp: t.faceUp };
       this.cards.push(c);
-      jobs.push(this._flight(c, t.pos, t.yaw, t.faceUp, start + k * stagger));
+      const flight = this._flight(c, t.pos, t.yaw, t.faceUp, start + k * stagger);
+      jobs.push(t.faceUp ? flight.then(revealed(t.cd)) : flight);
     });
 
     if (state.mode === 'bankroll' && state.phase !== 'BETTING') this._syncHandChips(state);

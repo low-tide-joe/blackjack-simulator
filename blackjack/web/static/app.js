@@ -267,8 +267,10 @@ async function dealRound() {
   if (data.state.reshuffled) {
     table.resetDiscard();
     notice('Shoe reshuffled. The count starts again at zero.');
+    shownCount.running = 0;
+    if (countOpen()) renderCount();
   }
-  await table.sync(data.state, { stagger: 0.2 });
+  await syncTable(data.state, { stagger: 0.2 });
   Game.busy = false;
   applyState(data.state);
 
@@ -297,7 +299,7 @@ async function takeAction(action) {
     return;
   }
   if (data.strategy_feedback) showStrategy(data.strategy_feedback);
-  await table.sync(data.state, { stagger: 0.22 });
+  await syncTable(data.state, { stagger: 0.22 });
   Game.busy = false;
   applyState(data.state);
 
@@ -319,7 +321,7 @@ async function finishRound() {
   } catch { Game.busy = false; return; }
 
   // Reveal the hole card, then each dealer draw with a beat between
-  await table.sync(data.state, { stagger: 0.6 });
+  await syncTable(data.state, { stagger: 0.6 });
   const { result, state } = data;
 
   // Hold the bankroll display until the chips have moved
@@ -392,19 +394,77 @@ function closeCount() {
   $('count-popover').hidden = true;
   $('btn-count').setAttribute('aria-expanded', 'false');
 }
-async function toggleCount() {
-  if (!$('count-popover').hidden) { closeCount(); return; }
-  let data;
-  try { data = await api(`/api/count?game_id=${Game.id}`); } catch { return; }
-  const fmt = n => (n > 0 ? `+${n}` : `${n}`);
-  const set = (id, val, signed) => {
+// What the popover is showing; nudged card by card as cards land, then
+// reconciled with the server once each animation finishes.
+const shownCount = { running: 0, decks: 6 };
+let countSeq = 0;
+const countOpen = () => !$('count-popover').hidden;
+const HILO = { '2': 1, '3': 1, '4': 1, '5': 1, '6': 1, '10': -1, J: -1, Q: -1, K: -1, A: -1 };
+
+const signed = n => (n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : '0');
+
+// Re-render the popover; any number whose text changed gets a brief pulse
+function renderCount() {
+  const { running, decks } = shownCount;
+  const tc = decks > 0 ? running / decks : 0;
+  const set = (id, val, sign) => {
     const el = $(id);
+    const changed = el.textContent !== val;
     el.textContent = val;
-    el.className = signed > 0 ? 'pos' : signed < 0 ? 'neg' : '';
+    el.classList.toggle('pos', sign > 0);
+    el.classList.toggle('neg', sign < 0);
+    if (changed && countOpen()) {
+      el.classList.remove('bump');
+      void el.offsetWidth; // restart the animation
+      el.classList.add('bump');
+    }
   };
-  set('count-running', fmt(data.running_count), data.running_count);
-  set('count-true', fmt(Number(data.true_count.toFixed(1))), data.true_count);
-  set('count-decks', data.decks_remaining.toFixed(1), 0);
+  set('count-running', signed(running), running);
+  set('count-true', signed(Number(tc.toFixed(1))), tc);
+  set('count-decks', decks.toFixed(1), 0);
+}
+
+// A small +1 / −1 that floats up off the running count
+function floatDelta(delta) {
+  const host = $('count-running').parentElement;
+  const el = document.createElement('span');
+  el.className = `count-delta ${delta > 0 ? 'pos' : 'neg'}`;
+  el.textContent = signed(delta);
+  el.addEventListener('animationend', () => el.remove());
+  host.appendChild(el);
+}
+
+// Called by the table as each face-up card lands or the hole card flips
+function onCardRevealed(cd) {
+  if (!countOpen()) return;
+  countSeq++; // a refresh sent before this card would be stale now
+  const delta = HILO[cd.rank] || 0;
+  shownCount.running += delta;
+  shownCount.decks = Math.max(0, shownCount.decks - 1 / 52);
+  if (delta) floatDelta(delta);
+  renderCount();
+}
+
+async function refreshCount() {
+  const seq = ++countSeq;
+  let data;
+  try { data = await api(`/api/count?game_id=${Game.id}`); } catch { return false; }
+  if (seq !== countSeq) return false;
+  shownCount.running = data.running_count;
+  shownCount.decks = data.decks_remaining;
+  renderCount();
+  return true;
+}
+
+// Sync the table, keeping an open count popover live as cards land
+async function syncTable(state, opts) {
+  await table.sync(state, { ...opts, onReveal: onCardRevealed });
+  if (countOpen()) refreshCount();
+}
+
+async function toggleCount() {
+  if (countOpen()) { closeCount(); return; }
+  if (!(await refreshCount())) return;
   $('count-popover').hidden = false;
   $('btn-count').setAttribute('aria-expanded', 'true');
 }

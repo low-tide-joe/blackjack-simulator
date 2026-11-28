@@ -298,6 +298,47 @@ body[data-screen="broke"] #broke { transform: translate(-50%, -50%); }
 }
 .count-row strong.pos { color: var(--mint); }
 .count-row strong.neg { color: var(--rose); }
+.count-row { position: relative; }
+.count-row strong { display: inline-block; transform-origin: right center; transition: color 300ms ease; }
+.count-row strong.bump { animation: count-bump 420ms var(--ease-out); }
+@keyframes count-bump {
+  30% { transform: scale(1.28); text-shadow: 0 0 14px currentColor; }
+}
+/* Floating Hi-Lo delta, one per counted card: a little tinted pill that
+   pops beside the running count and drifts up as it fades */
+.count-row .count-delta {
+  position: absolute;
+  right: 3.3rem;
+  top: 50%;
+  margin-top: -0.75rem;
+  padding: 1px 8px 2px;
+  border-radius: 999px;
+  font-family: var(--display);
+  font-variation-settings: 'opsz' 6;
+  font-weight: 700;
+  font-size: var(--t-sm);
+  line-height: 1.35;
+  font-variant-numeric: lining-nums;
+  color: var(--mint);
+  background: rgba(142, 214, 181, 0.16);
+  border: 1px solid rgba(142, 214, 181, 0.45);
+  box-shadow: 0 0 12px rgba(142, 214, 181, 0.25);
+  pointer-events: none;
+  animation: count-float 1100ms var(--ease-out) forwards;
+}
+.count-row .count-delta.neg {
+  color: var(--rose);
+  background: rgba(242, 135, 154, 0.16);
+  border-color: rgba(242, 135, 154, 0.45);
+  box-shadow: 0 0 12px rgba(242, 135, 154, 0.25);
+}
+@keyframes count-float {
+  0%   { opacity: 0; transform: translate(10px, 4px) scale(0.6); }
+  16%  { opacity: 1; transform: translate(0, 0) scale(1.08); }
+  28%  { transform: translate(0, -2px) scale(1); }
+  60%  { opacity: 1; }
+  100% { opacity: 0; transform: translate(0, -26px) scale(0.95); }
+}
 .count-note { font-size: var(--t-xs); color: var(--ivory-45); margin-top: 10px; }
 
 .notice {
