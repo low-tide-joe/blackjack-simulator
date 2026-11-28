@@ -240,10 +240,10 @@ def prompt_action(hand: Hand, engine: GameEngine) -> Optional[Action]:
     """
     options = ["h", "s"]
     hint_parts = ["(h)it", "(s)tand"]
-    if hand.can_double:
+    if engine.can_double_active:
         options.append("d")
         hint_parts.append("(d)ouble")
-    if hand.can_split and len(engine.seats[engine.active_seat]) < 4:
+    if engine.can_split_active:
         options.append("p")
         hint_parts.append("(p)plit")
     hint_parts.extend(["count", "quit"])

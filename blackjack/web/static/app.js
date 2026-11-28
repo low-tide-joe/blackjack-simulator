@@ -250,14 +250,8 @@ function renderActionButtons(state) {
 
   document.getElementById('btn-hit').disabled = false;
   document.getElementById('btn-stand').disabled = false;
-  document.getElementById('btn-double').disabled = !hand.can_double;
-  document.getElementById('btn-split').disabled = !hand.can_split;
-
-  // Count how many hands this seat has (for re-split limit check, server enforces)
-  const seatHandCount = state.seats[state.active_seat].length;
-  if (seatHandCount >= 4) {
-    document.getElementById('btn-split').disabled = true;
-  }
+  document.getElementById('btn-double').disabled = !state.active_can_double;
+  document.getElementById('btn-split').disabled = !state.active_can_split;
 }
 
 function renderTable(state, animate = true) {
@@ -473,8 +467,12 @@ async function dealRound() {
   }
 }
 
+let actionInFlight = false;
+
 async function takeAction(action) {
-  // Disable buttons while waiting to prevent double-clicks
+  // Ignore repeat clicks / key presses until the server responds
+  if (actionInFlight) return;
+  actionInFlight = true;
   document.querySelectorAll('.action-btn').forEach(b => b.disabled = true);
 
   let data;
@@ -484,6 +482,8 @@ async function takeAction(action) {
     // Re-enable buttons so the player can try again
     renderActionButtons(Game.state);
     return;
+  } finally {
+    actionInFlight = false;
   }
 
   renderTable(data.state, false);
@@ -583,12 +583,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = Game.state;
     if (!state || state.phase !== 'PLAYER_TURN') return;
     if (document.getElementById('screen-table').classList.contains('active')) {
-      const hand = state.seats?.[state.active_seat]?.[state.active_hand_idx];
       switch (e.key.toLowerCase()) {
         case 'h': takeAction('h'); break;
         case 's': takeAction('s'); break;
-        case 'd': if (hand?.can_double) takeAction('d'); break;
-        case 'p': if (hand?.can_split) takeAction('p'); break;
+        case 'd': if (state.active_can_double) takeAction('d'); break;
+        case 'p': if (state.active_can_split) takeAction('p'); break;
         case 'c': revealCount(); break;
       }
     }

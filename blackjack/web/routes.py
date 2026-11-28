@@ -79,7 +79,10 @@ def deal():
     if engine.shoe.needs_reshuffle:
         reshuffled = True
 
-    engine.deal_round()
+    try:
+        engine.deal_round()
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
     state = serialize_game_state(engine)
     # If all blackjacks, phase jumped straight to DEALER_TURN — flag it
     state["reshuffled"] = reshuffled or engine._reshuffled_this_round

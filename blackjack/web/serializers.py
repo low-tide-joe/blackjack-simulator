@@ -99,6 +99,8 @@ def serialize_game_state(engine: GameEngine) -> dict:
         "seats": seats,
         "active_seat": engine.active_seat,
         "active_hand_idx": engine.active_hand_idx,
+        "active_can_double": engine.can_double_active,
+        "active_can_split": engine.can_split_active,
         "num_seats": engine.num_seats,
         "mode": engine.mode,
         "bankroll": engine.bankroll,

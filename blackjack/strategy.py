@@ -35,6 +35,7 @@ _HARD = {
 # ---------------------------------------------------------------------------
 _SOFT = {
     #       2    3    4    5    6    7    8    9   10    A
+    12: [ "H", "H", "H", "H", "H", "H", "H", "H", "H", "H"],  # A,A when split not allowed
     13: [ "H", "H", "H", "D", "D", "H", "H", "H", "H", "H"],
     14: [ "H", "H", "H", "D", "D", "H", "H", "H", "H", "H"],
     15: [ "H", "H", "D", "D", "D", "H", "H", "H", "H", "H"],
@@ -108,16 +109,17 @@ def _dealer_col(dealer_upcard_value: int) -> int:
     return _DEALER_COL_INDEX[v]
 
 
-def get_correct_action(hand: Hand, dealer_upcard_value: int) -> tuple[str, str]:
+def get_correct_action(hand: Hand, dealer_upcard_value: int, allow_split: bool = True) -> tuple[str, str]:
     """
     Returns (action, reason) where action is one of H/S/D/P/DS.
     dealer_upcard_value is the numeric value of the dealer's visible card (11 for Ace).
+    allow_split=False skips the pairs table (e.g. max splits reached).
     """
     col = _dealer_col(dealer_upcard_value)
     dealer_display = "A" if dealer_upcard_value in (1, 11) else str(dealer_upcard_value)
 
     # Check pairs first (only if hand can actually split)
-    if hand.can_split:
+    if allow_split and hand.can_split:
         rank = hand.cards[0].rank
         action = _PAIRS[rank][col]
         reason = _get_reason("pair", rank, action, dealer_display)

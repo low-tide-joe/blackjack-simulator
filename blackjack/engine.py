@@ -124,6 +124,8 @@ class GameEngine:
             for i in range(self.num_seats):
                 if self._bets[i] <= 0:
                     raise ValueError(f"Seat {i+1} has no bet")
+            if sum(self._bets) > self.bankroll:
+                raise ValueError(f"Total bets exceed bankroll (have {self.bankroll})")
         else:
             # Practice mode — use dummy bets of 1
             self._bets = [1] * self.num_seats
@@ -138,11 +140,13 @@ class GameEngine:
         self._seats = [[Hand(bet=self._bets[i])] for i in range(self.num_seats)]
         self._dealer_hand = Hand()
 
-        # Deal: seat0 card, dealer card, seat0 card2, dealer card2 (seat1/2 same)
-        for _ in range(2):
+        # Deal: seat0 card, dealer card, seat0 card2, dealer card2 (seat1/2 same).
+        # The dealer's hole card is face down, so it isn't counted until revealed.
+        for round_num in range(2):
             for seat in range(self.num_seats):
                 self._deal_to(self._seats[seat][0])
-            self._deal_to(self._dealer_hand)
+            self._deal_to(self._dealer_hand, count=(round_num == 0))
+        self._hole_card_counted = False
 
         self._active_seat = 0
         self._active_hand_idx = 0
@@ -151,8 +155,15 @@ class GameEngine:
             [[]] for _ in range(self.num_seats)
         ]
 
-        # If all seats have blackjack immediately, skip to dealer
-        self._advance_if_needed()
+        # Dealer peeks for blackjack: if they have it, nobody plays.
+        if self._dealer_hand.is_blackjack:
+            self._phase = RoundPhase.DEALER_TURN
+            return
+
+        # Start at the first seat that actually needs a decision
+        # (skips blackjacks; goes straight to dealer if none).
+        if not self._activate_next_seat(0):
+            self._phase = RoundPhase.DEALER_TURN
 
     def player_action(self, action: Action) -> Optional[StrategyResult]:
         """
@@ -164,22 +175,27 @@ class GameEngine:
         hand = self.active_hand
         dealer_upcard = self._dealer_hand.cards[0].value
 
+        can_double = self.can_double_active
+        can_split = self.can_split_active
+
         # Validate action is legal
-        if action == Action.DOUBLE and not hand.can_double:
+        if action == Action.DOUBLE and not can_double:
             raise ValueError("Cannot double on this hand")
-        if action == Action.SPLIT and not hand.can_split:
+        if action == Action.SPLIT and not can_split:
             raise ValueError("Cannot split this hand")
-        if action == Action.SPLIT and len(self._seats[self._active_seat]) >= MAX_SPLITS:
-            raise ValueError("Maximum splits reached")
 
         # Check against basic strategy
-        correct_action, reason = get_correct_action(hand, dealer_upcard)
-        # Map DS to D/S depending on available action
+        correct_action, reason = get_correct_action(hand, dealer_upcard, allow_split=can_split)
+        # Resolve conditional doubles: D = double else hit, DS = double else stand
         resolved_correct = correct_action
-        if correct_action == "DS":
-            resolved_correct = "D" if hand.can_double else "S"
+        if correct_action == "D" and not can_double:
+            resolved_correct = "H"
+            upcard = "A" if dealer_upcard == 11 else str(dealer_upcard)
+            kind = "soft" if hand.is_soft else "hard"
+            reason = f"Hit {kind} {hand.total} vs dealer {upcard} — doubling isn't allowed here, so hit"
+        elif correct_action == "DS":
+            resolved_correct = "D" if can_double else "S"
 
-        player_action_str = action.value.upper()
         # Map action enum back to strategy letter
         action_map = {Action.HIT: "H", Action.STAND: "S", Action.DOUBLE: "D", Action.SPLIT: "P"}
         player_strategy_letter = action_map[action]
@@ -203,15 +219,15 @@ class GameEngine:
         # Execute action
         if action == Action.HIT:
             self._deal_to(hand)
-            if hand.is_busted or hand.split_from_aces:
+            if hand.is_busted or hand.total == 21 or hand.split_from_aces:
                 self._advance_hand()
         elif action == Action.STAND:
             self._advance_hand()
         elif action == Action.DOUBLE:
+            # Bankroll is settled net at the end of the round, so nothing is
+            # deducted here — the larger bet is reflected in the payout.
             hand.doubled = True
             hand.bet *= 2
-            if self.mode == "bankroll":
-                self.bankroll -= hand.bet // 2  # extra bet placed
             self._deal_to(hand)
             self._advance_hand()
         elif action == Action.SPLIT:
@@ -222,13 +238,18 @@ class GameEngine:
     def dealer_play(self) -> None:
         """Run dealer's turn: hit until 17+ (stands on soft 17)."""
         assert self._phase == RoundPhase.DEALER_TURN
-        # Reveal hole card (already in hand, just marking phase)
-        while True:
-            total = self._dealer_hand.total
-            is_soft = self._dealer_hand.is_soft
-            # Dealer stands on soft 17 (S17 rule)
-            if total > 17 or (total == 17):
-                break
+        # Reveal hole card — it now counts
+        if not self._hole_card_counted:
+            self.counter.update(self._dealer_hand.cards[1])
+            self._hole_card_counted = True
+
+        # Dealer only draws if some player hand is still live
+        live = any(
+            not (h.is_busted or h.is_blackjack)
+            for hands in self._seats for h in hands
+        )
+        # Dealer stands on all 17s (S17 rule)
+        while live and self._dealer_hand.total < 17:
             self._deal_to(self._dealer_hand)
         self._phase = RoundPhase.SETTLEMENT
 
@@ -294,6 +315,28 @@ class GameEngine:
         self._phase = RoundPhase.BETTING
 
     @property
+    def can_double_active(self) -> bool:
+        hand = self.active_hand
+        if self._phase != RoundPhase.PLAYER_TURN or hand is None or not hand.can_double:
+            return False
+        return self._can_afford(hand.bet)
+
+    @property
+    def can_split_active(self) -> bool:
+        hand = self.active_hand
+        if self._phase != RoundPhase.PLAYER_TURN or hand is None or not hand.can_split:
+            return False
+        if len(self._seats[self._active_seat]) >= MAX_SPLITS:
+            return False
+        return self._can_afford(self._bets[self._active_seat])
+
+    def _can_afford(self, extra: int) -> bool:
+        if self.mode != "bankroll":
+            return True
+        committed = sum(h.bet for hands in self._seats for h in hands)
+        return committed + extra <= self.bankroll
+
+    @property
     def strategy_accuracy(self) -> Optional[float]:
         if self.total_decisions == 0:
             return None
@@ -311,10 +354,11 @@ class GameEngine:
     # Private helpers
     # ------------------------------------------------------------------
 
-    def _deal_to(self, hand: Hand) -> Card:
+    def _deal_to(self, hand: Hand, count: bool = True) -> Card:
         card = self.shoe.deal_one()
         hand.add_card(card)
-        self.counter.update(card)
+        if count:
+            self.counter.update(card)
         return card
 
     def _execute_split(self) -> None:
@@ -335,9 +379,6 @@ class GameEngine:
         new_hand2.from_split = True
         new_hand2.split_from_aces = is_ace_split
 
-        if self.mode == "bankroll":
-            self.bankroll -= self._bets[seat]  # extra bet for the split hand
-
         # Deal one card to each new hand
         self._deal_to(new_hand1)
         self._deal_to(new_hand2)
@@ -347,16 +388,15 @@ class GameEngine:
         self._seats[seat].insert(hand_idx, new_hand1)
         self._seats[seat].insert(hand_idx + 1, new_hand2)
 
-        # Expand strategy checks list to match
-        self._strategy_checks[seat].insert(hand_idx, [])
-        self._strategy_checks[seat][hand_idx + 1] = []
+        # Expand strategy checks list to match; the first hand keeps the
+        # history (including the split decision itself)
+        self._strategy_checks[seat].insert(hand_idx + 1, [])
 
-        # If ace split, both hands are done (one card only)
-        if is_ace_split:
+        # Ace splits are done (one card only); a split hand that makes 21
+        # has nothing left to decide either
+        self._active_hand_idx = hand_idx
+        if is_ace_split or new_hand1.total == 21:
             self._advance_hand()
-        else:
-            # Stay on new_hand1 (same index), reset to play it
-            self._active_hand_idx = hand_idx
 
     def _advance_hand(self) -> None:
         """Move to the next hand that still needs to be played."""
@@ -366,31 +406,30 @@ class GameEngine:
         # Try next hand in this seat
         next_idx = self._active_hand_idx + 1
         while next_idx < len(hands):
-            h = hands[next_idx]
-            if not h.is_busted and not (h.split_from_aces and len(h.cards) >= 2):
+            if self._needs_decision(hands[next_idx]):
                 self._active_hand_idx = next_idx
                 return
             next_idx += 1
 
-        # Move to next seat
-        next_seat = seat + 1
-        while next_seat < self.num_seats:
-            seat_hands = self._seats[next_seat]
-            if seat_hands and not seat_hands[0].is_blackjack:
-                self._active_seat = next_seat
-                self._active_hand_idx = 0
-                return
-            next_seat += 1
-
-        # All hands done — move to dealer
-        self._phase = RoundPhase.DEALER_TURN
-
-    def _advance_if_needed(self) -> None:
-        """Skip to dealer if all player hands are already resolved (e.g. all blackjack)."""
-        all_done = all(
-            hand.is_blackjack or hand.is_busted
-            for hands in self._seats
-            for hand in hands
-        )
-        if all_done:
+        # Move to next seat; if none need play, it's the dealer's turn
+        if not self._activate_next_seat(seat + 1):
             self._phase = RoundPhase.DEALER_TURN
+
+    @staticmethod
+    def _needs_decision(hand: Hand) -> bool:
+        return not (
+            hand.is_busted
+            or hand.is_blackjack
+            or hand.total == 21
+            or (hand.split_from_aces and len(hand.cards) >= 2)
+        )
+
+    def _activate_next_seat(self, start: int) -> bool:
+        """Make the first seat at or after `start` needing a decision active."""
+        for seat in range(start, self.num_seats):
+            hands = self._seats[seat]
+            if hands and self._needs_decision(hands[0]):
+                self._active_seat = seat
+                self._active_hand_idx = 0
+                return True
+        return False
