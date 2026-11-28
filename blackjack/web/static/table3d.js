@@ -119,23 +119,32 @@ function pipLayout(n) {
 }
 
 function drawCardFace(rank, suit) {
-  const [c, g] = canvas(360, 504);
+  // Drawn in a 360×504 coordinate space, rendered at higher resolution
+  const S = 1.5;
+  const [c, g] = canvas(360 * S, 504 * S);
   const red = suit === 'H' || suit === 'D';
   const ink = red ? C.red : C.ink;
   const sym = SUIT[suit];
 
   g.fillStyle = C.ivory;
-  g.fillRect(0, 0, 360, 504);
-  grain(g, 360, 504, 6);
+  g.fillRect(0, 0, c.width, c.height);
+  grain(g, c.width, c.height, 6);
+  g.scale(S, S);
 
   const corner = () => {
     g.fillStyle = ink;
+    g.strokeStyle = ink;
+    g.lineJoin = 'round';
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
-    g.font = rank === '10' ? '600 70px "Bodoni Moda"' : '600 88px "Bodoni Moda"';
-    g.fillText(rank, 56, 96);
-    g.font = '54px "DejaVu Sans", "Segoe UI Symbol", serif';
-    g.fillText(sym, 56, 154);
+    // Bodoni's hairlines vanish once the card is small and tilted, so the
+    // index is drawn heavy and stroked to thicken the thin strokes
+    g.font = rank === '10' ? '700 78px "Bodoni Moda"' : '700 98px "Bodoni Moda"';
+    g.lineWidth = 7;
+    g.strokeText(rank, 58, 100);
+    g.fillText(rank, 58, 100);
+    g.font = '60px "DejaVu Sans", "Segoe UI Symbol", serif';
+    g.fillText(sym, 58, 162);
   };
   corner();
   g.save(); g.translate(360, 504); g.rotate(Math.PI); corner(); g.restore();
@@ -155,7 +164,9 @@ function drawCardFace(rank, suit) {
     g.fillStyle = red ? 'rgba(179,38,58,0.07)' : 'rgba(27,34,51,0.06)';
     rrect(g, 102, 94, 156, 316, 10); g.fill();
     g.fillStyle = ink;
-    g.font = '600 200px "Bodoni Moda"';
+    g.font = '700 200px "Bodoni Moda"';
+    g.strokeStyle = ink; g.lineWidth = 6; g.lineJoin = 'round';
+    g.strokeText(rank, 180, 246);
     g.fillText(rank, 180, 246);
     g.font = '50px "DejaVu Sans", "Segoe UI Symbol", serif';
     g.fillText(sym, 180, 372);
@@ -273,6 +284,7 @@ export class Table3D {
   async init() {
     await Promise.all([
       document.fonts.load('600 72px "Bodoni Moda"'),
+      document.fonts.load('700 72px "Bodoni Moda"'),
       document.fonts.load('italic 500 72px "Bodoni Moda"'),
       document.fonts.load('500 20px "Instrument Sans"'),
     ]).catch(() => {});
@@ -609,7 +621,7 @@ export class Table3D {
   }
   _cardTarget(seat, h, k, i, n) {
     const f = this._handFrame(seat, h, k);
-    const fan = k > 2 ? 0.2 : 0.27;
+    const fan = k > 2 ? 0.24 : 0.32;
     const pos = f.origin.clone()
       .addScaledVector(f.tangent, i * fan - (n - 1) * fan / 2)
       .addScaledVector(f.outward, i * 0.045 - 0.06);
