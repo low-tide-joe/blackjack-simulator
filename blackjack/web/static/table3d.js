@@ -535,7 +535,7 @@ export class Table3D {
       const side = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.45 });
       this.chipMats.set(d.v, [side, top, top]);
     }
-    const pileSide = new THREE.MeshStandardMaterial({ color: C.ivory, roughness: 0.8 });
+    const pileSide = new THREE.MeshStandardMaterial({ color: '#b9b1a1', roughness: 0.9 });
     this.discardPile.material = [pileSide, pileSide, this.backMat, pileSide, pileSide, pileSide];
     const shoeFront = this.backMat;
     this._shoeStack.material = [pileSide, pileSide, pileSide, pileSide, shoeFront, pileSide];
@@ -563,7 +563,9 @@ export class Table3D {
     const id = rank + suit;
     if (!this.faceMats.has(id)) {
       this.faceMats.set(id, new THREE.MeshStandardMaterial({
-        map: texture(drawCardFace(rank, suit), this.renderer), roughness: 0.5,
+        map: texture(drawCardFace(rank, suit), this.renderer),
+        // tint + matte finish so faces sit in the lamp light instead of glowing
+        color: '#cfc8b9', roughness: 0.85,
       }));
     }
     return this.faceMats.get(id);
