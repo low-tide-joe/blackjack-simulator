@@ -81,6 +81,7 @@ _DETAIL_REASONS = {
     ("hard", 9,  "D"):  "Double hard 9 vs dealer {d} — good doubling spot",
     ("hard", 10, "D"):  "Double hard 10 vs dealer {d} — strong double",
     ("hard", 11, "D"):  "Double hard 11 vs dealer {d} — best double in the game",
+    ("hard", 11, "H"):  "Hit hard 11 vs dealer A — in a 6-deck game where the dealer stands on soft 17, this is the one 11 you don't double",
     ("hard", 12, "S"):  "Stand hard 12 vs dealer {d} — let dealer bust",
     ("hard", 12, "H"):  "Hit hard 12 vs dealer {d} — dealer too strong to stand",
     ("hard", 13, "H"):  "Hit hard 13 vs dealer {d} — dealer won't bust enough",
